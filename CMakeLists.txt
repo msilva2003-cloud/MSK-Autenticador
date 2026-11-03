@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(MSKAuthenticator VERSION 0.1.11 LANGUAGES CXX RC)
+project(MSKAuthenticator VERSION 0.1.12 LANGUAGES CXX RC)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -23,6 +23,8 @@ configure_file(src/app.rc.in "${CMAKE_CURRENT_BINARY_DIR}/app.rc" @ONLY)
 add_executable(MSKAuthenticator WIN32
   "${CMAKE_CURRENT_BINARY_DIR}/app.rc"
   src/main.cpp
+  src/right_sidebar.cpp
+  src/right_sidebar.h
   src/clipboard_import.cpp
   src/clipboard_import.h
   src/access.cpp
@@ -41,7 +43,7 @@ target_compile_definitions(MSKAuthenticator PRIVATE UNICODE _UNICODE WIN32_LEAN_
 target_compile_options(MSKAuthenticator PRIVATE /W4 /permissive- /sdl /guard:cf /utf-8)
 target_link_options(MSKAuthenticator PRIVATE /DYNAMICBASE /NXCOMPAT /HIGHENTROPYVA /GUARD:CF)
 target_link_libraries(MSKAuthenticator PRIVATE ZXing::ZXing
-  bcrypt crypt32 windowscodecs ole32 comdlg32 shell32 gdiplus dwmapi winhttp mf mfplat mfreadwrite mfuuid)
+  bcrypt crypt32 windowscodecs ole32 comdlg32 shell32 advapi32 gdiplus dwmapi winhttp mf mfplat mfreadwrite mfuuid)
 
 option(MSK_BUILD_TESTS "Build isolated QR import regression tests" OFF)
 if(MSK_BUILD_TESTS)
@@ -58,4 +60,20 @@ if(MSK_BUILD_TESTS)
   target_compile_options(UiDialogTests PRIVATE /W4 /permissive- /utf-8)
   target_link_libraries(UiDialogTests PRIVATE gdiplus dwmapi ole32)
   add_test(NAME UiDialogTests COMMAND UiDialogTests)
+  add_executable(SidebarTests tests/sidebar_tests.cpp src/right_sidebar.cpp)
+  target_include_directories(SidebarTests PRIVATE src)
+  target_compile_definitions(SidebarTests PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+  target_compile_options(SidebarTests PRIVATE /W4 /permissive- /utf-8)
+  target_link_libraries(SidebarTests PRIVATE shell32 advapi32)
+  add_test(NAME SidebarTests COMMAND SidebarTests)
+  set_tests_properties(SidebarTests PROPERTIES RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
+  add_executable(CompactLayoutTests tests/compact_layout_tests.cpp src/right_sidebar.cpp
+    src/authenticator.cpp src/clipboard_import.cpp src/access.cpp src/ui_dialog.cpp src/update.cpp
+    src/qr_export.cpp src/camera.cpp "${CMAKE_CURRENT_BINARY_DIR}/app.rc")
+  target_include_directories(CompactLayoutTests PRIVATE src)
+  target_compile_definitions(CompactLayoutTests PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+  target_compile_options(CompactLayoutTests PRIVATE /W4 /permissive- /utf-8)
+  target_link_libraries(CompactLayoutTests PRIVATE ZXing::ZXing bcrypt crypt32 windowscodecs ole32
+    comdlg32 shell32 advapi32 gdiplus dwmapi winhttp mf mfplat mfreadwrite mfuuid)
+  add_test(NAME CompactLayoutTests COMMAND CompactLayoutTests)
 endif()

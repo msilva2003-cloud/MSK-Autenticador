@@ -5,6 +5,7 @@
 #include "update.h"
 #include "qr_export.h"
 #include "camera.h"
+#include "right_sidebar.h"
 
 #include <windows.h>
 #include <windowsx.h>
@@ -32,6 +33,7 @@ constexpr UINT_PTR timer_refresh = 1;
 constexpr int edit_account = 1001;
 constexpr int delete_account = 1002;
 constexpr int export_account = 1003;
+const UINT taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
 
 std::wstring account_title(const auth::Account& account);
 
@@ -45,6 +47,8 @@ struct State {
     int focused = 0;
     float scroll = 0;
     float dpi = 1;
+    bool compact = true;
+    sidebar::RightSidebar sidebar;
     std::wstring copied_code;
     std::chrono::steady_clock::time_point copied_at{};
     std::chrono::steady_clock::time_point copied_toast_until{};
@@ -103,6 +107,12 @@ void line(Graphics& graphics, Color color, float x1, float y1, float x2, float y
 }
 
 RectF button_rect(const State& state, int id) {
+    if (state.compact) {
+        RECT client{};
+        GetClientRect(state.window, &client);
+        return RectF(scale(state, 12), scale(state, (state.about_page ? 226.0f : 94.0f) + id * 42.0f),
+                     static_cast<float>(client.right) - scale(state, 24), scale(state, 34));
+    }
     const float x = scale(state, 28), y = scale(state, state.about_page ? 225.0f : 167.0f);
     if (id == 0) return RectF(x, y, scale(state, 145), scale(state, 35));
     return RectF(x + scale(state, 155), y, scale(state, 155), scale(state, 35));
@@ -113,7 +123,24 @@ bool inside(RectF area, float x, float y) {
 }
 
 RectF about_tab_bounds(const State& state, float width) {
+    if (state.compact)
+        return RectF(width - scale(state, 70), scale(state, 10), scale(state, 58), scale(state, 30));
     return RectF(width - scale(state, 96), scale(state, 13), scale(state, 68), scale(state, 32));
+}
+
+RectF dock_toggle_bounds(const State& state, float width) {
+    if (state.compact) return RectF(scale(state, 12), scale(state, 50), width - scale(state, 24), scale(state, 30));
+    if (state.about_page) return RectF(scale(state, 48), scale(state, 340), scale(state, 220), scale(state, 32));
+    return RectF(width - scale(state, 176), scale(state, 207), scale(state, 148), scale(state, 26));
+}
+
+void draw_dock_toggle(Graphics& graphics, const State& state, float width) {
+    const auto bounds = dock_toggle_bounds(state, width);
+    const Color fill = state.hovered == 11 ? rgb(33, 65, 73) : rgb(24, 39, 56);
+    const Color border = state.sidebar.enabled() ? rgb(98, 223, 178) : rgb(58, 79, 100);
+    rounded(graphics, bounds, scale(state, 7), fill, &border, scale(state, 1));
+    label(graphics, state, state.sidebar.enabled() ? L"Soltar da lateral" : L"Fixar à direita",
+          bounds, 12, rgb(225, 238, 247), true, StringAlignmentCenter);
 }
 
 void draw_about_tab(Graphics& graphics, const State& state, float width) {
@@ -141,30 +168,41 @@ void begin_update_check(State& state) {
     InvalidateRect(state.window, nullptr, FALSE);
 }
 
-float content_top(const State& state) { return scale(state, 237); }
-float card_height(const State& state) { return scale(state, 100); }
-float card_step(const State& state) { return scale(state, 108); }
+float content_top(const State& state) { return scale(state, state.compact ? 205.0f : 237.0f); }
+float card_height(const State& state) { return scale(state, state.compact ? 164.0f : 100.0f); }
+float card_step(const State& state) { return scale(state, state.compact ? 172.0f : 108.0f); }
+float footer_gap(const State& state) { return scale(state, state.compact ? 72.0f : 48.0f); }
+float card_margin(const State& state) { return scale(state, state.compact ? 12.0f : 28.0f); }
 
 RectF card_bounds(const State& state, float width, int index) {
-    return RectF(scale(state, 28), content_top(state) + index * card_step(state) - state.scroll,
-                 width - scale(state, 56), card_height(state));
+    const float margin = card_margin(state);
+    return RectF(margin, content_top(state) + index * card_step(state) - state.scroll,
+                 width - 2 * margin, card_height(state));
 }
 
 RectF code_bounds(const State& state, float width, int index) {
     auto card = card_bounds(state, width, index);
+    if (state.compact) return RectF(card.X + scale(state, 10), card.Y + scale(state, 58),
+                                   card.Width - scale(state, 20), scale(state, 38));
     return RectF(card.GetRight() - scale(state, 155), card.Y + scale(state, 9),
                  scale(state, 142), scale(state, 43));
 }
 
 RectF action_bounds(const State& state, float width, int index, int action) {
     auto card = card_bounds(state, width, index);
+    if (state.compact) {
+        const int column = action == edit_account ? 0 : action == delete_account ? 1 : 2;
+        const float action_width = (card.Width - scale(state, 12)) / 3;
+        return RectF(card.X + scale(state, 6) + column * action_width,
+                     card.Y + scale(state, 132), action_width, scale(state, 24));
+    }
     const float offset = action == edit_account ? 60.0f : action == delete_account ? 128.0f : 196.0f;
     return RectF(card.X + scale(state, offset),
                  card.Y + scale(state, 74), scale(state, 65), scale(state, 21));
 }
 
 int account_at(const State& state, float width, float height, float x, float y) {
-    if (y < content_top(state) || y >= height - scale(state, 48)) return -1;
+    if (y < content_top(state) || y >= height - footer_gap(state)) return -1;
     for (int index = 0; index < static_cast<int>(state.accounts.size()); ++index) {
         if (inside(card_bounds(state, width, index), x, y)) return index;
     }
@@ -262,7 +300,8 @@ void import_qr(State& state) {
     AppendMenuW(menu, MF_STRING, 1, L"Escolher imagem de QR...");
     AppendMenuW(menu, MF_STRING, 2, L"Ler QR pela câmera...");
     AppendMenuW(menu, MF_STRING, 3, L"Colar imagem do QR (Ctrl+V)");
-    POINT position{static_cast<LONG>(scale(state, 28)), static_cast<LONG>(scale(state, 205))};
+    const auto button = button_rect(state, 0);
+    POINT position{static_cast<LONG>(button.X), static_cast<LONG>(button.GetBottom())};
     ClientToScreen(state.window, &position);
     const auto choice = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN,
                                        position.x, position.y, 0, state.window, nullptr);
@@ -440,6 +479,41 @@ std::wstring account_title(const auth::Account& account) {
 
 void draw_card(Graphics& graphics, const State& state, const auth::Account& account,
                float width, float y, int index, std::int64_t unix_seconds) {
+    if (state.compact) {
+        auto bounds = card_bounds(state, width, index);
+        bounds.Y = y;
+        const Color border = state.dragging && index == state.drag_target ? rgb(98, 223, 178) : rgb(43, 64, 83);
+        rounded(graphics, bounds, scale(state, 9), rgb(20, 34, 49), &border, scale(state, 1));
+        const float x = bounds.X + scale(state, 12);
+        const float inner_width = bounds.Width - scale(state, 24);
+        label(graphics, state, account_title(account), RectF(x, y + scale(state, 8), inner_width, scale(state, 25)),
+              16, rgb(234, 244, 248), true);
+        label(graphics, state, account.issuer.empty() ? L"Autenticação de dois fatores" : account.name,
+              RectF(x, y + scale(state, 34), inner_width, scale(state, 20)), 12, rgb(151, 174, 191));
+        std::wstring code = state.revealed ? auth::totp(account, unix_seconds)
+            : account.digits == 8 ? L"••••  ••••" : L"•••  •••";
+        if (state.revealed) code.insert(code.size() / 2, L" ");
+        label(graphics, state, code, code_bounds(state, width, index), 24,
+              state.revealed ? rgb(250, 253, 251) : rgb(104, 132, 149), true, StringAlignmentCenter);
+        if (state.revealed) SecureZeroMemory(code.data(), code.size() * sizeof(wchar_t));
+        const int remaining = account.period - static_cast<int>(unix_seconds % account.period);
+        label(graphics, state, state.revealed ? L"Renova em " + std::to_wstring(remaining) + L" s" : L"Protegido",
+              RectF(x, y + scale(state, 98), inner_width, scale(state, 22)),
+              12, rgb(153, 175, 190), false, StringAlignmentCenter);
+        if (state.revealed) {
+            RectF track(x, y + scale(state, 124), inner_width, scale(state, 3));
+            rounded(graphics, track, scale(state, 1), rgb(42, 62, 79));
+            track.Width *= static_cast<float>(remaining) / account.period;
+            rounded(graphics, track, scale(state, 1), rgb(99, 224, 179));
+        }
+        label(graphics, state, L"Renomear", action_bounds(state, width, index, edit_account),
+              12, rgb(139, 204, 190), false, StringAlignmentCenter);
+        label(graphics, state, L"Excluir", action_bounds(state, width, index, delete_account),
+              12, rgb(214, 156, 157), false, StringAlignmentCenter);
+        label(graphics, state, L"Exportar", action_bounds(state, width, index, export_account),
+              12, rgb(139, 204, 190), false, StringAlignmentCenter);
+        return;
+    }
     const float x = scale(state, 28);
     RectF bounds(x, y, width - scale(state, 56), card_height(state));
     Color border = state.dragging && index == state.drag_target
@@ -514,6 +588,68 @@ void draw_tip(Graphics& graphics, const State& state, float width, float y) {
           12, rgb(137, 163, 179));
 }
 
+void paragraph(Graphics& graphics, const State& state, const std::wstring& value, RectF bounds, Color color) {
+    FontFamily family(L"Segoe UI");
+    Font font(&family, scale(state, 12), FontStyleRegular, UnitPixel);
+    SolidBrush brush(color);
+    StringFormat format;
+    format.SetTrimming(StringTrimmingEllipsisWord);
+    graphics.DrawString(value.c_str(), -1, &font, bounds, &format, &brush);
+}
+
+void paint_compact(Graphics& graphics, State& state, float width, float height) {
+    const float margin = scale(state, 12);
+    const float inner = width - margin * 2;
+    if (state.icon) {
+        Bitmap icon(state.icon);
+        graphics.DrawImage(&icon, RectF(margin, scale(state, 12), scale(state, 24), scale(state, 24)));
+    }
+    label(graphics, state, L"Autenticador",
+          RectF(scale(state, 44), scale(state, 10), width - scale(state, 120), scale(state, 30)),
+          13, rgb(224, 239, 242), true);
+    draw_about_tab(graphics, state, width);
+    draw_dock_toggle(graphics, state, width);
+    if (state.about_page) {
+        label(graphics, state, L"Sobre o módulo", RectF(margin, scale(state, 98), inner, scale(state, 28)),
+              17, rgb(242, 250, 249), true);
+        label(graphics, state, L"Versão " + std::wstring(update::current_version),
+              RectF(margin, scale(state, 132), inner, scale(state, 22)), 13, rgb(137, 229, 189), true);
+        paragraph(graphics, state, state.about_status, RectF(margin, scale(state, 162), inner, scale(state, 58)),
+                  rgb(217, 235, 239));
+        draw_button(graphics, state, 0, L"Verificar atualizações");
+        if (state.update_available) draw_button(graphics, state, 1,
+            update::installed_copy() ? L"Instalar atualização" : L"Baixar atualização");
+        if (height > scale(state, 470))
+            paragraph(graphics, state, L"A atualização preserva suas contas e chaves. O instalador é conferido por SHA-256.",
+                      RectF(margin, scale(state, 320), inner, scale(state, 80)), rgb(159, 191, 199));
+    } else {
+        draw_button(graphics, state, 0, L"+ Adicionar QR");
+        draw_button(graphics, state, 1, state.revealed ? L"Ocultar códigos" : L"Mostrar códigos");
+        label(graphics, state, L"CONTAS  " + std::to_wstring(state.accounts.size()),
+              RectF(margin, scale(state, 177), inner, scale(state, 22)), 12, rgb(136, 165, 183), true);
+        const float top = content_top(state);
+        const float bottom = height - footer_gap(state);
+        graphics.SetClip(RectF(0, top, width, std::max(0.0f, bottom - top)));
+        if (state.accounts.empty()) {
+            paragraph(graphics, state, L"Nenhuma conta cadastrada. Use Adicionar QR ou cole uma imagem com Ctrl+V.",
+                      RectF(margin, top + scale(state, 12), inner, scale(state, 100)), rgb(159, 191, 199));
+        } else {
+            const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(
+                std::chrono::system_clock::now().time_since_epoch()).count();
+            for (int index = 0; index < static_cast<int>(state.accounts.size()); ++index) {
+                const float y = top + index * card_step(state) - state.scroll;
+                if (y + card_height(state) < top || y > bottom) continue;
+                draw_card(graphics, state, state.accounts[index], width, y, index, seconds);
+            }
+        }
+        graphics.ResetClip();
+    }
+    line(graphics, rgb(37, 54, 71), margin, height - scale(state, 64), width - margin, height - scale(state, 64));
+    paragraph(graphics, state, state.copied_toast_visible ? L"Código copiado." :
+              state.dragging ? L"Solte o cartão na posição desejada." : state.notice,
+              RectF(margin, height - scale(state, 54), inner, scale(state, 48)), rgb(143, 174, 188));
+}
+
 void paint(HWND window, State& state, HDC hdc) {
     RECT client{};
     GetClientRect(window, &client);
@@ -523,6 +659,13 @@ void paint(HWND window, State& state, HDC hdc) {
     graphics.SetSmoothingMode(SmoothingModeAntiAlias);
     graphics.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
     graphics.Clear(rgb(11, 19, 32));
+
+    if (state.compact) {
+        paint_compact(graphics, state, static_cast<float>(width), static_cast<float>(height));
+        Graphics screen(hdc);
+        screen.DrawImage(&canvas, 0, 0, width, height);
+        return;
+    }
 
     const float w = static_cast<float>(width), h = static_cast<float>(height);
     const float margin = scale(state, 28);
@@ -536,6 +679,7 @@ void paint(HWND window, State& state, HDC hdc) {
           RectF(scale(state, 69), scale(state, 13), scale(state, 218), scale(state, 30)),
           13, rgb(224, 239, 242), true);
     draw_about_tab(graphics, state, w);
+    if (!state.about_page) draw_dock_toggle(graphics, state, w);
 
     if (state.about_page) {
         RectF panel(margin, scale(state, 72), w - margin * 2, scale(state, 320));
@@ -561,6 +705,7 @@ void paint(HWND window, State& state, HDC hdc) {
                   : L"Baixar atualização abre a página da nova versão.",
               RectF(margin, scale(state, 278), w - margin * 2, scale(state, 34)),
               10, rgb(136, 165, 183));
+        draw_dock_toggle(graphics, state, w);
         line(graphics, rgb(37, 54, 71), margin, h - scale(state, 42), w - margin, h - scale(state, 42));
         label(graphics, state, L"◈  Atualização e informações do módulo",
               RectF(margin, h - scale(state, 34), w - margin * 2, scale(state, 27)),
@@ -598,7 +743,7 @@ void paint(HWND window, State& state, HDC hdc) {
           10, rgb(136, 165, 183), true);
 
     const float list_top = content_top(state);
-    const float list_bottom = h - scale(state, 48);
+    const float list_bottom = h - footer_gap(state);
     const float view_height = std::max(0.0f, list_bottom - list_top);
     graphics.SetClip(RectF(0, list_top, w, view_height));
     if (state.accounts.empty()) {
@@ -637,10 +782,58 @@ void paint(HWND window, State& state, HDC hdc) {
     screen.DrawImage(&canvas, 0, 0, width, height);
 }
 
+void toggle_dock(State& state) {
+    if (state.sidebar.enabled()) {
+        state.sidebar.disable();
+        sidebar::save_preference(false);
+        state.notice = L"Janela solta. Use Fixar à direita para reservar a lateral.";
+    } else if (state.sidebar.enable(state.window)) {
+        sidebar::save_preference(true);
+        state.notice = L"Lateral reservada. As outras janelas usam o espaço livre.";
+    } else {
+        state.notice = L"Não foi possível reservar a lateral do monitor.";
+    }
+    state.scroll = 0;
+    state.last_action = std::chrono::steady_clock::now();
+    InvalidateRect(state.window, nullptr, FALSE);
+}
+
 LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
     auto* state = reinterpret_cast<State*>(GetWindowLongPtrW(window, GWLP_USERDATA));
     try {
+        if (taskbar_created && message == taskbar_created && state) {
+            state->sidebar.shell_restarted();
+            return 0;
+        }
         switch (message) {
+        case sidebar::callback_message:
+            if (state) state->sidebar.notify(static_cast<UINT>(wparam), lparam);
+            return 0;
+        case WM_ACTIVATE:
+            if (state) state->sidebar.activate(LOWORD(wparam) != WA_INACTIVE);
+            break;
+        case WM_WINDOWPOSCHANGED:
+            if (state) state->sidebar.window_position_changed();
+            break; // DefWindowProc must still generate WM_SIZE.
+        case WM_DISPLAYCHANGE:
+            if (state) state->sidebar.reposition();
+            return 0;
+        case WM_NCHITTEST:
+            if (state && state->sidebar.enabled()) {
+                const auto hit = DefWindowProcW(window, message, wparam, lparam);
+                return hit == HTCAPTION ? HTCLIENT : hit;
+            }
+            break;
+        case WM_SYSCOMMAND:
+            if (state && state->sidebar.enabled()) {
+                const auto command = wparam & 0xfff0;
+                if (command == SC_MOVE || command == SC_SIZE || command == SC_MINIMIZE || command == SC_MAXIMIZE) return 0;
+            }
+            break;
+        case WM_CLOSE:
+            if (state) state->sidebar.disable(false);
+            DestroyWindow(window);
+            return 0;
         case WM_CREATE: {
             auto owned = std::make_unique<State>();
             owned->window = window;
@@ -668,12 +861,26 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
         }
         case WM_SIZE:
             if (state) {
+                RECT client{};
+                GetClientRect(window, &client);
+                const bool compact = client.right < scale(*state, 460);
+                if (compact != state->compact) state->scroll = 0;
+                state->compact = compact;
+                const float available = std::max(0.0f,
+                    static_cast<float>(client.bottom) - footer_gap(*state) - content_top(*state));
+                state->scroll = std::clamp(state->scroll, 0.0f,
+                    std::max(0.0f, state->accounts.size() * card_step(*state) - available));
                 InvalidateRect(window, nullptr, FALSE);
             }
             return 0;
         case WM_DPICHANGED:
             if (state) {
                 state->dpi = static_cast<float>(HIWORD(wparam)) / 96.0f;
+                if (state->sidebar.enabled()) {
+                    state->sidebar.reposition(HIWORD(wparam));
+                    InvalidateRect(window, nullptr, FALSE);
+                    return 0;
+                }
                 auto* suggested = reinterpret_cast<RECT*>(lparam);
                 SetWindowPos(window, nullptr, suggested->left, suggested->top,
                              suggested->right - suggested->left, suggested->bottom - suggested->top,
@@ -684,7 +891,8 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
         case WM_GETMINMAXINFO: {
             auto* info = reinterpret_cast<MINMAXINFO*>(lparam);
             const float dpi = state ? state->dpi : static_cast<float>(GetDpiForSystem()) / 96.0f;
-            info->ptMinTrackSize = POINT{static_cast<LONG>(480 * dpi), static_cast<LONG>(420 * dpi)};
+            info->ptMinTrackSize = POINT{static_cast<LONG>(240 * dpi),
+                static_cast<LONG>((state && state->sidebar.enabled() ? 100 : 480) * dpi)};
             return 0;
         }
         case WM_TIMER:
@@ -739,7 +947,7 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
                     if (state->dragging) {
                         RECT area{};
                         GetClientRect(window, &area);
-                        const float bottom = static_cast<float>(area.bottom) - scale(*state, 48);
+                        const float bottom = static_cast<float>(area.bottom) - footer_gap(*state);
                         const float available = std::max(0.0f, bottom - content_top(*state));
                         const float maximum = std::max(0.0f,
                             state->accounts.size() * card_step(*state) - available);
@@ -758,11 +966,12 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
                 }
                 RECT area{};
                 GetClientRect(window, &area);
-                int hovered = inside(about_tab_bounds(*state, static_cast<float>(area.right)), x, y) ? 10 :
+                int hovered = inside(dock_toggle_bounds(*state, static_cast<float>(area.right)), x, y) ? 11 :
+                              inside(about_tab_bounds(*state, static_cast<float>(area.right)), x, y) ? 10 :
                               inside(button_rect(*state, 0), x, y) ? 0 :
-                              (state->about_page && state->update_available && inside(button_rect(*state, 1), x, y)) ? 1 : -1;
+                              ((!state->about_page || state->update_available) && inside(button_rect(*state, 1), x, y)) ? 1 : -1;
                 if (hovered < 0 && !state->about_page) {
-                    const float bottom = static_cast<float>(area.bottom) - scale(*state, 48);
+                    const float bottom = static_cast<float>(area.bottom) - footer_gap(*state);
                     if (y >= content_top(*state) && y < bottom) {
                         for (int i = 0; i < static_cast<int>(state->accounts.size()); ++i) {
                             if (inside(action_bounds(*state, static_cast<float>(area.right), i, edit_account), x, y) ||
@@ -798,6 +1007,10 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
                 const float y = static_cast<float>(GET_Y_LPARAM(lparam));
                 RECT client{};
                 GetClientRect(window, &client);
+                if (inside(dock_toggle_bounds(*state, static_cast<float>(client.right)), x, y)) {
+                    toggle_dock(*state);
+                    return 0;
+                }
                 if (inside(about_tab_bounds(*state, static_cast<float>(client.right)), x, y)) {
                     state->about_page = !state->about_page;
                     state->hovered = -1;
@@ -819,6 +1032,7 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
                         }
                         if (ui::confirm_update(window, state->update_result->version)) {
                             if (update::launch_verified(*state->update_result)) {
+                                state->sidebar.disable(false);
                                 DestroyWindow(window);
                                 return 0;
                             }
@@ -840,7 +1054,7 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
                 }
                 RECT area{};
                 GetClientRect(window, &area);
-                const float bottom = static_cast<float>(area.bottom) - scale(*state, 48);
+                const float bottom = static_cast<float>(area.bottom) - footer_gap(*state);
                 if (y >= content_top(*state) && y < bottom) {
                     for (int i = 0; i < static_cast<int>(state->accounts.size()); ++i) {
                         if (inside(action_bounds(*state, static_cast<float>(area.right), i, edit_account), x, y)) {
@@ -893,8 +1107,8 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
                 const float x = static_cast<float>(GET_X_LPARAM(lparam));
                 const float y = static_cast<float>(GET_Y_LPARAM(lparam));
                 const bool valid_drop = y >= content_top(*state) &&
-                    y < static_cast<float>(area.bottom) - scale(*state, 48) &&
-                    x >= scale(*state, 28) && x <= static_cast<float>(area.right) - scale(*state, 28);
+                    y < static_cast<float>(area.bottom) - footer_gap(*state) &&
+                    x >= card_margin(*state) && x <= static_cast<float>(area.right) - card_margin(*state);
                 state->drag_candidate = -1;
                 state->drag_target = -1;
                 state->dragging = false;
@@ -917,7 +1131,7 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
                 const float y = static_cast<float>(GET_Y_LPARAM(lparam));
                 RECT area{};
                 GetClientRect(window, &area);
-                const float bottom = static_cast<float>(area.bottom) - scale(*state, 48);
+                const float bottom = static_cast<float>(area.bottom) - footer_gap(*state);
                 if (y >= content_top(*state) && y < bottom) {
                     for (int i = 0; i < static_cast<int>(state->accounts.size()); ++i) {
                         if (inside(code_bounds(*state, static_cast<float>(area.right), i), x, y)) {
@@ -930,6 +1144,7 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
             return 0;
         case WM_KEYDOWN:
             if (state) {
+                if (wparam == VK_F9) { toggle_dock(*state); return 0; }
                 if (!state->about_page && (wparam == L'V' || wparam == L'v') &&
                     (GetKeyState(VK_CONTROL) & 0x8000)) {
                     state->last_action = std::chrono::steady_clock::now();
@@ -957,7 +1172,7 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
                 RECT area{};
                 GetClientRect(window, &area);
                 const float available = std::max(0.0f, static_cast<float>(area.bottom) -
-                                                    scale(*state, 48) - content_top(*state));
+                                                    footer_gap(*state) - content_top(*state));
                 const float total = state->accounts.size() * card_step(*state);
                 const float maximum = std::max(0.0f, total - available);
                 state->scroll = std::clamp(state->scroll -
@@ -970,6 +1185,7 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
         case WM_DESTROY:
             KillTimer(window, timer_refresh);
             if (state) {
+                state->sidebar.disable(false);
                 clear_copied_code(*state);
                 delete state;
                 SetWindowLongPtrW(window, GWLP_USERDATA, 0);
@@ -1029,9 +1245,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     const int work_height = work.bottom - work.top;
     HWND window = CreateWindowExW(0, window_class, L"MSK Autenticador",
                                   WS_OVERLAPPEDWINDOW,
-                                  work.left + (work_width - 480) / 2,
+                                  work.left + (work_width - 240) / 2,
                                   work.top + (work_height - 680) / 2,
-                                  480, 680, nullptr, nullptr, instance, nullptr);
+                                  240, 680, nullptr, nullptr, instance, nullptr);
     if (!window) {
         GdiplusShutdown(gdiplus_token);
         CoUninitialize();
@@ -1041,11 +1257,15 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     const float dpi = static_cast<float>(GetDpiForWindow(window)) / 96.0f;
     if (auto* state = reinterpret_cast<State*>(GetWindowLongPtrW(window, GWLP_USERDATA)))
         state->dpi = dpi;
-    const int width = std::min(static_cast<int>(480 * dpi), work_width - static_cast<int>(28 * dpi));
+    const int width = std::min(static_cast<int>(240 * dpi), work_width - static_cast<int>(28 * dpi));
     const int height = std::min(static_cast<int>(680 * dpi), work_height - static_cast<int>(28 * dpi));
     const int x = work.left + (work_width - width) / 2;
     const int y = work.top + (work_height - height) / 2;
     SetWindowPos(window, nullptr, x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
+    if (auto* state = reinterpret_cast<State*>(GetWindowLongPtrW(window, GWLP_USERDATA))) {
+        if (sidebar::preferred() && !state->sidebar.enable(window))
+            state->notice = L"Não foi possível reservar a lateral. Use Fixar à direita.";
+    }
     UpdateWindow(window);
     MSG message{};
     while (GetMessageW(&message, nullptr, 0, 0) > 0) {

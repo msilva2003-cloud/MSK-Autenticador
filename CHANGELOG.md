@@ -1,5 +1,13 @@
 # Histórico de versões
 
+## 0.1.12 — lateral direita reservada e largura reduzida
+
+- Largura inicial reduzida de 480 para 240 pontos lógicos, com cartões e controles reorganizados verticalmente.
+- O modo **Fixar à direita** reserva uma faixa do monitor por meio da AppBar do Windows, respeitada pelas outras janelas maximizadas.
+- **Soltar da lateral** ou **F9** alterna o modo; a escolha é lembrada nas próximas aberturas.
+- Soltar ou fechar o módulo devolve o espaço reservado à área de trabalho.
+- Testes cobrem reserva e devolução da área, uma janela maximizada e o layout compacto em diferentes escalas de DPI.
+
 ## 0.1.11 — colar QR, legibilidade e janela de renomeação
 
 - Corrige a leitura de QR com fundo transparente e mantém suporte a bitmaps com alpha não utilizado.
