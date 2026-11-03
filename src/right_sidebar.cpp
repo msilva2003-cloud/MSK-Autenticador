@@ -15,9 +15,9 @@ APPBARDATA data(HWND window) {
 }
 
 bool preferred() {
-    DWORD value = 1, size = sizeof(value);
+    DWORD value = 0, size = sizeof(value);
     if (RegGetValueW(HKEY_CURRENT_USER, settings_key, L"DockRight", RRF_RT_REG_DWORD,
-                     nullptr, &value, &size) != ERROR_SUCCESS) return true;
+                     nullptr, &value, &size) != ERROR_SUCCESS) return false;
     return value != 0;
 }
 

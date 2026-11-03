@@ -1,5 +1,11 @@
 # Histórico de versões
 
+## 0.1.13 — fixação opcional
+
+- O padrão inicial passa a ser uma janela comum, sem reservar a lateral do monitor.
+- A fixação ocorre somente por escolha em **Fixar à direita** ou **F9**; a preferência escolhida continua sendo lembrada.
+- Na versão 0.1.12, **Soltar da lateral** ou **F9** já permite desfazer o encaixe e salvar essa escolha.
+
 ## 0.1.12 — lateral direita reservada e largura reduzida
 
 - Largura inicial reduzida de 480 para 240 pontos lógicos, com cartões e controles reorganizados verticalmente.
