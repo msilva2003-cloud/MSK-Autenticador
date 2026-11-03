@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(MSKAuthenticator VERSION 0.1.10 LANGUAGES CXX RC)
+project(MSKAuthenticator VERSION 0.1.11 LANGUAGES CXX RC)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -23,6 +23,8 @@ configure_file(src/app.rc.in "${CMAKE_CURRENT_BINARY_DIR}/app.rc" @ONLY)
 add_executable(MSKAuthenticator WIN32
   "${CMAKE_CURRENT_BINARY_DIR}/app.rc"
   src/main.cpp
+  src/clipboard_import.cpp
+  src/clipboard_import.h
   src/access.cpp
   src/access.h
   src/ui_dialog.cpp
@@ -40,3 +42,20 @@ target_compile_options(MSKAuthenticator PRIVATE /W4 /permissive- /sdl /guard:cf 
 target_link_options(MSKAuthenticator PRIVATE /DYNAMICBASE /NXCOMPAT /HIGHENTROPYVA /GUARD:CF)
 target_link_libraries(MSKAuthenticator PRIVATE ZXing::ZXing
   bcrypt crypt32 windowscodecs ole32 comdlg32 shell32 gdiplus dwmapi winhttp mf mfplat mfreadwrite mfuuid)
+
+option(MSK_BUILD_TESTS "Build isolated QR import regression tests" OFF)
+if(MSK_BUILD_TESTS)
+  enable_testing()
+  add_executable(ClipboardQrTests tests/clipboard_qr_tests.cpp src/authenticator.cpp src/clipboard_import.cpp)
+  target_include_directories(ClipboardQrTests PRIVATE src)
+  target_compile_definitions(ClipboardQrTests PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+  target_compile_options(ClipboardQrTests PRIVATE /W4 /permissive- /utf-8)
+  target_link_libraries(ClipboardQrTests PRIVATE ZXing::ZXing bcrypt crypt32 windowscodecs ole32 shell32 gdi32)
+  add_test(NAME ClipboardQrTests COMMAND ClipboardQrTests)
+  add_executable(UiDialogTests tests/ui_dialog_tests.cpp src/ui_dialog.cpp "${CMAKE_CURRENT_BINARY_DIR}/app.rc")
+  target_include_directories(UiDialogTests PRIVATE src)
+  target_compile_definitions(UiDialogTests PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+  target_compile_options(UiDialogTests PRIVATE /W4 /permissive- /utf-8)
+  target_link_libraries(UiDialogTests PRIVATE gdiplus dwmapi ole32)
+  add_test(NAME UiDialogTests COMMAND UiDialogTests)
+endif()

@@ -16,8 +16,18 @@ struct Confirmation {
     HWND owner = nullptr;
     HICON icon = nullptr;
     std::wstring version;
+    std::wstring value;
+    std::wstring error;
+    HWND edit = nullptr;
+    HFONT font = nullptr;
+    HBRUSH edit_brush = nullptr;
+    bool rename = false;
     float dpi = 1;
     bool accepted = false;
+    ~Confirmation() {
+        if (font) DeleteObject(font);
+        if (edit_brush) DeleteObject(edit_brush);
+    }
 };
 
 Color rgb(BYTE r, BYTE g, BYTE b) { return Color(255, r, g, b); }
@@ -51,19 +61,29 @@ void paint(HWND window, const Confirmation& state, HDC dc) {
          13 * d, rgb(224, 239, 242), true);
     Pen rule(rgb(37, 54, 71));
     graphics.DrawLine(&rule, 28 * d, 56 * d, 452 * d, 56 * d);
-    text(graphics, L"Atualização disponível", RectF(28 * d, 78 * d, 424 * d, 36 * d),
+    text(graphics, state.rename ? L"Renomear conta" : L"Atualização disponível", RectF(28 * d, 78 * d, 424 * d, 36 * d),
          20 * d, rgb(242, 250, 249), true);
+    if (state.rename) {
+        text(graphics, L"Escolha o nome que será exibido na lista.",
+             RectF(28 * d, 120 * d, 424 * d, 24 * d), 13 * d, rgb(159, 191, 199));
+        text(graphics, L"NOME EXIBIDO", RectF(28 * d, 157 * d, 424 * d, 22 * d),
+             12 * d, rgb(137, 229, 189), true);
+        text(graphics, state.error, RectF(28 * d, 225 * d, 424 * d, 24 * d),
+             12 * d, rgb(245, 165, 168));
+    } else {
     text(graphics, L"Versão " + state.version, RectF(28 * d, 120 * d, 424 * d, 24 * d),
          12 * d, rgb(137, 229, 189), true);
     text(graphics, L"O módulo será fechado durante a instalação.",
          RectF(28 * d, 162 * d, 424 * d, 24 * d), 11 * d, rgb(159, 191, 199));
     text(graphics, L"Suas contas e chaves serão preservadas.",
          RectF(28 * d, 189 * d, 424 * d, 24 * d), 11 * d, rgb(159, 191, 199));
+    }
     Graphics screen(dc);
     screen.DrawImage(&canvas, 0, 0, client.right, client.bottom);
 }
 
-void paint_button(const DRAWITEMSTRUCT& item, float dpi) {
+void paint_button(const DRAWITEMSTRUCT& item, const Confirmation& state) {
+    const float dpi = state.dpi;
     Graphics graphics(item.hDC);
     graphics.SetSmoothingMode(SmoothingModeAntiAlias);
     graphics.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
@@ -87,18 +107,32 @@ void paint_button(const DRAWITEMSTRUCT& item, float dpi) {
     Pen pen(border, dpi);
     graphics.FillPath(&brush, &path);
     graphics.DrawPath(&pen, &path);
-    text(graphics, primary ? L"Atualizar agora" : L"Agora não", RectF(0, 0, width, height),
-         11 * dpi, primary ? rgb(10, 39, 32) : rgb(225, 238, 247), true, true);
+    text(graphics, primary ? (state.rename ? L"Salvar" : L"Atualizar agora")
+                           : (state.rename ? L"Cancelar" : L"Agora não"), RectF(0, 0, width, height),
+         13 * dpi, primary ? rgb(10, 39, 32) : rgb(225, 238, 247), true, true);
 }
 
 void layout(HWND window, Confirmation& state, UINT dpi) {
     state.dpi = static_cast<float>(dpi) / 96;
     const auto px = [dpi](int value) { return MulDiv(value, static_cast<int>(dpi), 96); };
-    SetWindowPos(GetDlgItem(window, IDOK), nullptr, px(28), px(238), px(165), px(42),
+    const int button_y = state.rename ? 260 : 238;
+    SetWindowPos(GetDlgItem(window, IDOK), nullptr, px(28), px(button_y), px(165), px(42),
                  SWP_NOZORDER | SWP_NOACTIVATE);
-    SetWindowPos(GetDlgItem(window, IDCANCEL), nullptr, px(203), px(238), px(124), px(42),
+    SetWindowPos(GetDlgItem(window, IDCANCEL), nullptr, px(203), px(button_y), px(124), px(42),
                  SWP_NOZORDER | SWP_NOACTIVATE);
-    RECT frame{0, 0, px(480), px(310)};
+    if (state.edit) {
+        SetWindowPos(state.edit, nullptr, px(28), px(185), px(424), px(36), SWP_NOZORDER | SWP_NOACTIVATE);
+        SendMessageW(state.edit, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(px(10), px(10)));
+        HFONT font = CreateFontW(-px(16), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+            DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+        if (font) {
+            SendMessageW(state.edit, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+            if (state.font) DeleteObject(state.font);
+            state.font = font;
+        }
+    }
+    RECT frame{0, 0, px(480), px(state.rename ? 332 : 310)};
     AdjustWindowRectExForDpi(&frame, dialog_style, FALSE, dialog_ex_style, dpi);
     RECT owner{};
     if (state.owner) GetWindowRect(state.owner, &owner);
@@ -124,14 +158,35 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam, LPARAM lpar
         SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(state));
         state->icon = LoadIconW(creation->hInstance, MAKEINTRESOURCEW(101));
         SendMessageW(window, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(state->icon));
+        if (state->rename) {
+            state->edit_brush = CreateSolidBrush(RGB(20, 34, 49));
+            state->edit = CreateWindowExW(0, L"EDIT", state->value.c_str(),
+                WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL,
+                0, 0, 0, 0, window, reinterpret_cast<HMENU>(101), creation->hInstance, nullptr);
+            SendMessageW(state->edit, EM_LIMITTEXT, 120, 0);
+        }
         for (int id : {IDOK, IDCANCEL})
-            CreateWindowExW(0, L"BUTTON", id == IDOK ? L"Atualizar agora" : L"Agora não",
+            CreateWindowExW(0, L"BUTTON", id == IDOK ? (state->rename ? L"Salvar" : L"Atualizar agora")
+                                                   : (state->rename ? L"Cancelar" : L"Agora não"),
                 WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, window,
                 reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), creation->hInstance, nullptr);
         return 0;
     }
     case WM_COMMAND:
         if (state && (LOWORD(wparam) == IDOK || LOWORD(wparam) == IDCANCEL)) {
+            if (state->rename && LOWORD(wparam) == IDOK) {
+                wchar_t input[121]{};
+                GetWindowTextW(state->edit, input, 121);
+                std::wstring value(input);
+                const auto first = value.find_first_not_of(L" \t\r\n");
+                if (first == std::wstring::npos) {
+                    state->error = L"Digite um nome para a conta.";
+                    InvalidateRect(window, nullptr, FALSE);
+                    SetFocus(state->edit);
+                    return 0;
+                }
+                state->value = value.substr(first, value.find_last_not_of(L" \t\r\n") - first + 1);
+            }
             state->accepted = LOWORD(wparam) == IDOK;
             DestroyWindow(window);
             return 0;
@@ -151,8 +206,16 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam, LPARAM lpar
     }
     case WM_DRAWITEM:
         if (state) {
-            paint_button(*reinterpret_cast<DRAWITEMSTRUCT*>(lparam), state->dpi);
+            paint_button(*reinterpret_cast<DRAWITEMSTRUCT*>(lparam), *state);
             return TRUE;
+        }
+        break;
+    case WM_CTLCOLOREDIT:
+        if (state) {
+            HDC dc = reinterpret_cast<HDC>(wparam);
+            SetTextColor(dc, RGB(234, 244, 248));
+            SetBkColor(dc, RGB(20, 34, 49));
+            return reinterpret_cast<LRESULT>(state->edit_brush);
         }
         break;
     case WM_DPICHANGED:
@@ -162,19 +225,15 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam, LPARAM lpar
     return DefWindowProcW(window, message, wparam, lparam);
 }
 
-} // namespace
-
-bool confirm_update(HWND owner, const std::wstring& version) {
+bool run_dialog(Confirmation& state, const wchar_t* title) {
+    HWND owner = state.owner;
     WNDCLASSW klass{};
     klass.hInstance = GetModuleHandleW(nullptr);
     klass.lpfnWndProc = procedure;
     klass.lpszClassName = dialog_class;
     klass.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     RegisterClassW(&klass);
-    Confirmation state;
-    state.owner = owner;
-    state.version = version;
-    HWND window = CreateWindowExW(dialog_ex_style, dialog_class, L"Atualizar MSK Autenticador",
+    HWND window = CreateWindowExW(dialog_ex_style, dialog_class, title,
         dialog_style, CW_USEDEFAULT, CW_USEDEFAULT, 480, 310, owner, nullptr, klass.hInstance, &state);
     if (!window) return false;
     BOOL dark = TRUE;
@@ -184,7 +243,8 @@ bool confirm_update(HWND owner, const std::wstring& version) {
     ShowWindow(window, SW_SHOW);
     layout(window, state, GetDpiForWindow(owner ? owner : window));
     UpdateWindow(window);
-    SetFocus(GetDlgItem(window, IDCANCEL));
+    SetFocus(state.rename ? state.edit : GetDlgItem(window, IDCANCEL));
+    if (state.rename) SendMessageW(state.edit, EM_SETSEL, 0, -1);
     MSG message{};
     bool quit = false;
     while (IsWindow(window)) {
@@ -196,7 +256,8 @@ bool confirm_update(HWND owner, const std::wstring& version) {
         }
         if (message.message == WM_KEYDOWN && message.wParam == VK_RETURN) {
             SendMessageW(window, WM_COMMAND,
-                GetFocus() == GetDlgItem(window, IDOK) ? IDOK : IDCANCEL, 0);
+                GetFocus() == GetDlgItem(window, IDOK) || (state.rename && GetFocus() == state.edit)
+                    ? IDOK : IDCANCEL, 0);
             continue;
         }
         if (!IsDialogMessageW(window, &message)) {
@@ -211,6 +272,25 @@ bool confirm_update(HWND owner, const std::wstring& version) {
     }
     if (quit) PostQuitMessage(static_cast<int>(message.wParam));
     return state.accepted;
+}
+
+} // namespace
+
+bool confirm_update(HWND owner, const std::wstring& version) {
+    Confirmation state;
+    state.owner = owner;
+    state.version = version;
+    return run_dialog(state, L"Atualizar MSK Autenticador");
+}
+
+bool prompt_account_name(HWND owner, std::wstring& name) {
+    Confirmation state;
+    state.owner = owner;
+    state.rename = true;
+    state.value = name;
+    if (!run_dialog(state, L"Renomear conta")) return false;
+    name = std::move(state.value);
+    return true;
 }
 
 } // namespace ui

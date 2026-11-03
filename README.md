@@ -14,13 +14,15 @@ No primeiro uso, crie e confirme uma senha com pelo menos 8 caracteres. O módul
 
 Use **Exportar** no cartão de uma conta para mostrar um QR `otpauth://` que o Google Authenticator pode ler. A exportação é individual e não grava imagem em disco. O QR contém a chave secreta: feche a janela após importá-lo e evite capturas de tela. Contas com período diferente de 30 segundos não podem ser exportadas nesse formato.
 
-O módulo consulta o release estável mais recente no GitHub em toda abertura, após a entrada com senha. Quando há uma versão nova, o menu **Sobre** alterna entre vermelho e branco a cada segundo. Também é possível consultar novamente em **Sobre → Verificar atualizações**. Ao encontrar uma versão maior, o aplicativo baixa o instalador e o arquivo SHA-256 do mesmo release, confere o arquivo e pede confirmação antes de instalar. A edição portátil não instala atualizações pelo aplicativo. O cofre permanece em `%LOCALAPPDATA%\MSKAuthenticator\vault.dpapi`; a senha do módulo é armazenada separadamente, protegida pelo DPAPI do usuário Windows. A senha controla o acesso pela interface do módulo; o cofre continua protegido pelo DPAPI da conta Windows. A versão 0.1.10 e seu instalador ainda não têm assinatura digital; a atualização depende da integridade da conta e do release no GitHub.
+O módulo consulta o release estável mais recente no GitHub em toda abertura, após a entrada com senha. Quando há uma versão nova, o menu **Sobre** alterna entre vermelho e branco a cada segundo. Também é possível consultar novamente em **Sobre → Verificar atualizações**. Ao encontrar uma versão maior, o aplicativo baixa o instalador e o arquivo SHA-256 do mesmo release, confere o arquivo e pede confirmação antes de instalar. A edição portátil não instala atualizações pelo aplicativo. O cofre permanece em `%LOCALAPPDATA%\MSKAuthenticator\vault.dpapi`; a senha do módulo é armazenada separadamente, protegida pelo DPAPI do usuário Windows. A senha controla o acesso pela interface do módulo; o cofre continua protegido pelo DPAPI da conta Windows. A versão 0.1.11 e seu instalador ainda não têm assinatura digital; a atualização depende da integridade da conta e do release no GitHub.
 
 O cofre fica em `%LOCALAPPDATA%\MSKAuthenticator\vault.dpapi`. A imagem do QR continua no local de origem; remova essa cópia quando não precisar dela. Não coloque QRs ou backups sem criptografia em pastas sincronizadas ou no repositório.
 
 Em outro computador, abra o executável e importe os QRs novamente. O arquivo DPAPI do cofre não é um backup portátil e normalmente só pode ser aberto pela mesma conta Windows no mesmo computador. Não há sincronização entre computadores.
 
 ## Segurança e limites
+
+A importação por Ctrl+V reconhece PNG, DIB/DIBV5 e bitmap, incluindo QRs com transparência. Os pixels são tratados em memória. Quando a leitura falha, a mensagem na janela distingue imagem ilegível, QR incompatível e dados inválidos; a importação só grava no cofre depois de validar as contas.
 
 - O aplicativo não transmite chaves nem códigos para a internet. Para atualizar, consulta a API e os arquivos de release do GitHub, que recebem a conexão de rede do seu computador. Não registra códigos em logs. A área de transferência só recebe um código quando você dá dois cliques nele; outros aplicativos da sua sessão Windows podem ler o código enquanto ele estiver copiado.
 - O cofre é cifrado pelo DPAPI do usuário Windows. As chaves são carregadas ao mostrar os códigos e os buffers de chaves controlados pelo aplicativo são limpos ao ocultá-los. Bibliotecas e o próprio Windows podem criar cópias temporárias fora do controle do aplicativo.
@@ -39,5 +41,7 @@ Com Visual Studio 2022 Build Tools e CMake, execute:
 
 O CMake obtém ZXing-C++ v3.1.1 na configuração inicial. O arquivo final é build/Release/MSKAuthenticator.exe.
 O ícone da aplicação está em assets/app.ico e é incorporado ao executável como recurso Windows.
+
+Para executar os testes de QR e diálogos sem acessar o cofre, configure com `-DMSK_BUILD_TESTS=ON`, compile a solução e execute `ctest --test-dir build -C Release --output-on-failure`. As imagens sintéticas ficam em memória e usam somente dados fictícios.
 
 Para gerar o instalador, instale [Inno Setup 7](https://jrsoftware.org/isdl.php) e execute `ISCC.exe installer.iss` depois da compilação C++. O script instala o aplicativo apenas para o usuário atual e preserva o cofre `%LOCALAPPDATA%\MSKAuthenticator\vault.dpapi` na desinstalação. Para uso comercial do compilador, consulte os [termos do Inno Setup](https://jrsoftware.org/isorder.php).

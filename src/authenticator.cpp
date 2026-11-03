@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <climits>
 #include <cstring>
 #include <fstream>
 #include <limits>
@@ -425,6 +426,19 @@ std::vector<Account> read_qr_source(IWICBitmapSource* source) {
     Bytes pixels(static_cast<std::size_t>(width) * height * 4);
     if (FAILED(converter->CopyPixels(nullptr, width * 4, static_cast<UINT>(pixels.size()), pixels.data())))
         throw std::runtime_error("Leitura de pixels falhou");
+    // Some clipboard bitmaps have an unused zero alpha byte. When alpha is
+    // meaningful, composite transparent QR backgrounds onto white before ZXing.
+    bool has_alpha = false;
+    for (std::size_t pos = 3; pos < pixels.size(); pos += 4)
+        if (pixels[pos] != 0) { has_alpha = true; break; }
+    if (has_alpha)
+        for (std::size_t pos = 0; pos < pixels.size(); pos += 4) {
+            const unsigned alpha = pixels[pos + 3];
+            for (int channel = 0; channel < 3; ++channel)
+                pixels[pos + channel] = static_cast<std::uint8_t>(
+                    (pixels[pos + channel] * alpha + 255 * (255 - alpha) + 127) / 255);
+            pixels[pos + 3] = 255;
+        }
     try {
         auto accounts = read_qr_pixels(pixels.data(), static_cast<int>(width), static_cast<int>(height));
         wipe(pixels);
@@ -459,6 +473,65 @@ std::vector<Account> read_qr_bitmap(HBITMAP bitmap) {
     return read_qr_source(source.Get());
 }
 
+std::vector<Account> read_qr_encoded(std::span<const std::uint8_t> bytes) {
+    if (bytes.empty() || bytes.size() > 128 * 1024 * 1024)
+        throw std::runtime_error("Imagem copiada grande ou invalida");
+    ComPtr<IWICImagingFactory> factory;
+    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                                IID_PPV_ARGS(&factory)))) throw std::runtime_error("Leitor indisponivel");
+    ComPtr<IWICStream> stream;
+    ComPtr<IWICBitmapDecoder> decoder;
+    ComPtr<IWICBitmapFrameDecode> frame;
+    if (FAILED(factory->CreateStream(&stream)) ||
+        FAILED(stream->InitializeFromMemory(const_cast<BYTE*>(bytes.data()), static_cast<DWORD>(bytes.size()))) ||
+        FAILED(factory->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnLoad, &decoder)) ||
+        FAILED(decoder->GetFrame(0, &frame))) throw std::runtime_error("Imagem copiada invalida");
+    return read_qr_source(frame.Get());
+}
+
+std::vector<Account> read_qr_dib(std::span<const std::uint8_t> bytes) {
+    constexpr DWORD alpha_bitfields = 6;
+    if (bytes.size() < sizeof(BITMAPINFOHEADER) || bytes.size() > 128 * 1024 * 1024)
+        throw std::runtime_error("DIB invalido");
+    BITMAPINFOHEADER header{};
+    std::memcpy(&header, bytes.data(), sizeof(header));
+    if (header.biSize < sizeof(header) || header.biSize > bytes.size() ||
+        header.biWidth <= 0 || header.biHeight == 0 || header.biHeight == LONG_MIN || header.biPlanes != 1 ||
+        (header.biBitCount != 1 && header.biBitCount != 4 && header.biBitCount != 8 &&
+         header.biBitCount != 16 && header.biBitCount != 24 && header.biBitCount != 32) ||
+        (header.biCompression != BI_RGB && header.biCompression != BI_BITFIELDS &&
+         header.biCompression != alpha_bitfields)) throw std::runtime_error("DIB nao suportado");
+    const auto height = static_cast<std::uint64_t>(header.biHeight < 0 ? -header.biHeight : header.biHeight);
+    if (static_cast<std::uint64_t>(header.biWidth) * height > 25'000'000)
+        throw std::runtime_error("DIB grande demais");
+    const std::uint64_t colors = header.biClrUsed ? header.biClrUsed :
+        header.biBitCount <= 8 ? (1ull << header.biBitCount) : 0;
+    if (colors > 256) throw std::runtime_error("Paleta DIB invalida");
+    std::uint64_t offset = header.biSize + colors * sizeof(RGBQUAD);
+    if (header.biSize == sizeof(header) && header.biCompression != BI_RGB)
+        offset += header.biCompression == alpha_bitfields ? 16 : 12;
+    if (header.biSize >= sizeof(BITMAPV5HEADER)) {
+        BITMAPV5HEADER v5{};
+        std::memcpy(&v5, bytes.data(), sizeof(v5));
+        if (v5.bV5ProfileSize && v5.bV5ProfileData == offset) offset += v5.bV5ProfileSize;
+    }
+    const auto stride = ((static_cast<std::uint64_t>(header.biWidth) * header.biBitCount + 31) / 32) * 4;
+    if (offset > bytes.size() || stride * height > bytes.size() - offset)
+        throw std::runtime_error("Pixels DIB incompletos");
+    BITMAPFILEHEADER file{};
+    file.bfType = 0x4d42;
+    file.bfSize = static_cast<DWORD>(sizeof(file) + bytes.size());
+    file.bfOffBits = static_cast<DWORD>(sizeof(file) + offset);
+    Bytes encoded(sizeof(file) + bytes.size());
+    std::memcpy(encoded.data(), &file, sizeof(file));
+    std::memcpy(encoded.data() + sizeof(file), bytes.data(), bytes.size());
+    try {
+        auto accounts = read_qr_encoded(encoded);
+        wipe(encoded);
+        return accounts;
+    } catch (...) { wipe(encoded); throw; }
+}
+
 std::vector<Account> read_qr_pixels(const std::uint8_t* pixels, int width, int height) {
     if (!pixels || width <= 0 || height <= 0 ||
         static_cast<std::uint64_t>(width) * height > 25'000'000)
@@ -471,17 +544,27 @@ std::vector<Account> read_qr_pixels(const std::uint8_t* pixels, int width, int h
     int recognized = 0;
     for (const auto& code : codes) {
         std::string uri = code.text();
-        if (uri.starts_with("otpauth-migration://offline?")) {
-            ++recognized;
-            auto part = parse_migration(uri);
-            for (auto& account : part) accounts.push_back(std::move(account));
-        } else if (uri.starts_with("otpauth://totp/")) {
-            ++recognized;
-            accounts.push_back(parse_standard(uri));
+        try {
+            if (uri.starts_with("otpauth-migration://offline?")) {
+                ++recognized;
+                auto part = parse_migration(uri);
+                for (auto& account : part) accounts.push_back(std::move(account));
+            } else if (uri.starts_with("otpauth://totp/")) {
+                ++recognized;
+                accounts.push_back(parse_standard(uri));
+            }
+        } catch (...) {
+            SecureZeroMemory(uri.data(), uri.size());
+            throw QrError(QrErrorKind::InvalidData);
         }
         SecureZeroMemory(uri.data(), uri.size());
     }
-    if (recognized != 1 || accounts.empty()) throw std::runtime_error("Selecione uma imagem com um QR TOTP");
+    if (recognized == 0) throw QrError(codes.empty() ? QrErrorKind::Unreadable : QrErrorKind::NotTotp);
+    if (recognized != 1) throw QrError(QrErrorKind::Multiple);
+    if (accounts.empty()) throw QrError(QrErrorKind::InvalidData);
+    for (const auto& account : accounts)
+        if (account.secret.size() < 8 || account.secret.size() > 256)
+            throw QrError(QrErrorKind::InvalidData);
     return accounts;
 }
 

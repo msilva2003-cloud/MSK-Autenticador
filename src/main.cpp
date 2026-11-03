@@ -1,4 +1,5 @@
 #include "authenticator.h"
+#include "clipboard_import.h"
 #include "access.h"
 #include "ui_dialog.h"
 #include "update.h"
@@ -86,7 +87,7 @@ void label(Graphics& graphics, const State& state, const std::wstring& value,
            RectF bounds, float font_size, Color color, bool bold = false,
            StringAlignment alignment = StringAlignmentNear) {
     FontFamily family(L"Segoe UI");
-    Font font(&family, scale(state, font_size), bold ? FontStyleBold : FontStyleRegular, UnitPixel);
+    Font font(&family, scale(state, std::max(12.0f, font_size)), bold ? FontStyleBold : FontStyleRegular, UnitPixel);
     SolidBrush brush(color);
     StringFormat format;
     format.SetAlignment(alignment);
@@ -223,27 +224,36 @@ void add_imported(State& state, std::vector<auth::Account> imported) {
 }
 
 void paste_qr(State& state) {
-    if (!OpenClipboard(state.window)) {
-        state.notice = L"A área de transferência está ocupada. Tente novamente.";
-        InvalidateRect(state.window, nullptr, FALSE);
-        return;
-    }
-    HBITMAP bitmap = static_cast<HBITMAP>(GetClipboardData(CF_BITMAP));
-    if (!bitmap) {
-        CloseClipboard();
-        state.notice = L"Copie uma imagem de QR e pressione Ctrl+V.";
-        InvalidateRect(state.window, nullptr, FALSE);
-        return;
-    }
     std::vector<auth::Account> imported;
     try {
-        imported = auth::read_qr_bitmap(bitmap);
+        imported = clipboard_import::read(state.window);
+    } catch (const auth::QrError& error) {
+        switch (error.kind) {
+        case auth::QrErrorKind::Unreadable: state.notice = L"QR ilegível. Copie uma imagem maior, sem cortes."; break;
+        case auth::QrErrorKind::NotTotp: state.notice = L"Esse QR não é de autenticação TOTP."; break;
+        case auth::QrErrorKind::Multiple: state.notice = L"Há vários QRs. Copie apenas um de cada vez."; break;
+        case auth::QrErrorKind::InvalidData: state.notice = L"O QR contém dados de autenticação inválidos."; break;
+        }
+        InvalidateRect(state.window, nullptr, FALSE);
+        return;
+    } catch (const clipboard_import::Error& error) {
+        state.notice = error.kind == clipboard_import::ErrorKind::Busy
+            ? L"Área de transferência ocupada. Tente novamente."
+            : error.kind == clipboard_import::ErrorKind::NoImage
+                ? L"Copie uma imagem de QR e pressione Ctrl+V."
+                : L"Imagem copiada inválida. Use Escolher imagem.";
+        InvalidateRect(state.window, nullptr, FALSE);
+        return;
     } catch (...) {
-        CloseClipboard();
-        throw;
+        state.notice = L"Falha na leitura da imagem. Tente novamente.";
+        InvalidateRect(state.window, nullptr, FALSE);
+        return;
     }
-    CloseClipboard();
-    add_imported(state, std::move(imported));
+    try { add_imported(state, std::move(imported)); }
+    catch (...) {
+        state.notice = L"Não foi possível salvar no cofre. Tente novamente.";
+        InvalidateRect(state.window, nullptr, FALSE);
+    }
 }
 
 void import_qr(State& state) {
@@ -360,109 +370,10 @@ void copy_account_code(State& state, int index) {
     InvalidateRect(state.window, nullptr, FALSE);
 }
 
-struct NamePrompt {
-    std::wstring value;
-    bool accepted = false;
-    HWND edit = nullptr;
-};
-
-LRESULT CALLBACK name_prompt_proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
-    auto* prompt = reinterpret_cast<NamePrompt*>(GetWindowLongPtrW(window, GWLP_USERDATA));
-    switch (message) {
-    case WM_CREATE: {
-        auto* creation = reinterpret_cast<CREATESTRUCTW*>(lparam);
-        prompt = static_cast<NamePrompt*>(creation->lpCreateParams);
-        SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(prompt));
-        CreateWindowExW(0, L"STATIC", L"Nome exibido:", WS_CHILD | WS_VISIBLE,
-                        20, 18, 330, 24, window, nullptr, creation->hInstance, nullptr);
-        prompt->edit = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", prompt->value.c_str(),
-                                      WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
-                                      20, 48, 350, 30, window, reinterpret_cast<HMENU>(101),
-                                      creation->hInstance, nullptr);
-        SendMessageW(prompt->edit, EM_LIMITTEXT, 120, 0);
-        CreateWindowExW(0, L"BUTTON", L"Salvar", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
-                        188, 96, 86, 29, window, reinterpret_cast<HMENU>(IDOK), creation->hInstance, nullptr);
-        CreateWindowExW(0, L"BUTTON", L"Cancelar", WS_CHILD | WS_VISIBLE | WS_TABSTOP,
-                        283, 96, 87, 29, window, reinterpret_cast<HMENU>(IDCANCEL), creation->hInstance, nullptr);
-        const auto font = reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT));
-        for (HWND child = GetWindow(window, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT))
-            SendMessageW(child, WM_SETFONT, font, TRUE);
-        SetFocus(prompt->edit);
-        SendMessageW(prompt->edit, EM_SETSEL, 0, -1);
-        return 0;
-    }
-    case WM_COMMAND:
-        if (prompt && LOWORD(wparam) == IDOK) {
-            wchar_t value[121]{};
-            GetWindowTextW(prompt->edit, value, 121);
-            std::wstring candidate(value);
-            const auto first = candidate.find_first_not_of(L" \t\r\n");
-            if (first == std::wstring::npos) {
-                MessageBoxW(window, L"Digite um nome para a conta.", L"MSK Autenticador", MB_OK | MB_ICONINFORMATION);
-                return 0;
-            }
-            candidate = candidate.substr(first, candidate.find_last_not_of(L" \t\r\n") - first + 1);
-            prompt->value = std::move(candidate);
-            prompt->accepted = true;
-            DestroyWindow(window);
-            return 0;
-        }
-        if (LOWORD(wparam) == IDCANCEL) { DestroyWindow(window); return 0; }
-        break;
-    case WM_CLOSE:
-        DestroyWindow(window);
-        return 0;
-    default:
-        break;
-    }
-    return DefWindowProcW(window, message, wparam, lparam);
-}
-
-bool prompt_account_name(State& state, std::wstring& value) {
-    constexpr wchar_t prompt_class[] = L"MSKAuthenticatorNamePrompt";
-    WNDCLASSW klass{};
-    klass.hInstance = GetModuleHandleW(nullptr);
-    klass.lpfnWndProc = name_prompt_proc;
-    klass.lpszClassName = prompt_class;
-    klass.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    klass.hbrBackground = GetSysColorBrush(COLOR_WINDOW);
-    RegisterClassW(&klass);
-    RECT owner{};
-    GetWindowRect(state.window, &owner);
-    const int x = owner.left + ((owner.right - owner.left) - 400) / 2;
-    const int y = owner.top + ((owner.bottom - owner.top) - 175) / 2;
-    NamePrompt prompt{value};
-    HWND dialog = CreateWindowExW(WS_EX_DLGMODALFRAME, prompt_class, L"Renomear conta",
-                                  WS_POPUP | WS_CAPTION | WS_SYSMENU,
-                                  x, y, 400, 175, state.window, nullptr, klass.hInstance, &prompt);
-    if (!dialog) return false;
-    BOOL dark = TRUE;
-    DwmSetWindowAttribute(dialog, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
-    EnableWindow(state.window, FALSE);
-    ShowWindow(dialog, SW_SHOW);
-    MSG event{};
-    while (IsWindow(dialog) && GetMessageW(&event, nullptr, 0, 0) > 0) {
-        if (event.message == WM_KEYDOWN && event.wParam == VK_ESCAPE) {
-            DestroyWindow(dialog);
-            break;
-        }
-        if (event.message == WM_KEYDOWN && event.wParam == VK_RETURN) {
-            SendMessageW(dialog, WM_COMMAND, IDOK, 0);
-            continue;
-        }
-        TranslateMessage(&event);
-        DispatchMessageW(&event);
-    }
-    EnableWindow(state.window, TRUE);
-    SetForegroundWindow(state.window);
-    if (prompt.accepted) value = std::move(prompt.value);
-    return prompt.accepted;
-}
-
 void change_account(State& state, int index, int action) {
     if (index < 0 || index >= static_cast<int>(state.accounts.size())) return;
     std::wstring new_name = account_title(state.accounts[index]);
-    if (action == edit_account && !prompt_account_name(state, new_name)) return;
+    if (action == edit_account && !ui::prompt_account_name(state.window, new_name)) return;
     if (action == delete_account) {
         auto question = L"Excluir a conta \"" + new_name + L"\" deste computador?\nEssa ação não pode ser desfeita pelo aplicativo.";
         if (MessageBoxW(state.window, question.c_str(), L"Confirmar exclusão",
@@ -517,7 +428,7 @@ void draw_button(Graphics& graphics, const State& state, int id, const std::wstr
         rounded(graphics, focus, scale(state, 11), Color(0, 0, 0, 0),
                 &focus_color, scale(state, 1));
     }
-    label(graphics, state, text, rect, 11, primary ? rgb(10, 39, 32) : rgb(225, 238, 247), true,
+    label(graphics, state, text, rect, 13, primary ? rgb(10, 39, 32) : rgb(225, 238, 247), true,
           StringAlignmentCenter);
 }
 
@@ -546,7 +457,7 @@ void draw_card(Graphics& graphics, const State& state, const auth::Account& acco
     const float right_panel = scale(state, 155);
     const float left_width = std::max(scale(state, 95), bounds.Width - right_panel - scale(state, 72));
     label(graphics, state, title, RectF(text_x, y + scale(state, 8), left_width, scale(state, 24)),
-          14, rgb(234, 244, 248), true);
+          16, rgb(234, 244, 248), true);
     const auto secondary = account.issuer.empty() ? L"Autenticação de dois fatores" : account.name;
     label(graphics, state, secondary, RectF(text_x, y + scale(state, 30), left_width, scale(state, 20)),
           10, rgb(151, 174, 191));
@@ -560,7 +471,7 @@ void draw_card(Graphics& graphics, const State& state, const auth::Account& acco
     if (state.revealed) code.insert(code.size() / 2, L" ");
     label(graphics, state, code,
           RectF(code_x, y + scale(state, 8), right_panel - scale(state, 13), scale(state, 41)),
-          20, state.revealed ? rgb(250, 253, 251) : rgb(104, 132, 149), true,
+          22, state.revealed ? rgb(250, 253, 251) : rgb(104, 132, 149), true,
           StringAlignmentFar);
     if (state.revealed) SecureZeroMemory(code.data(), code.size() * sizeof(wchar_t));
 

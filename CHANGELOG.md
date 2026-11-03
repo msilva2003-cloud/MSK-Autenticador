@@ -1,5 +1,14 @@
 # Histórico de versões
 
+## 0.1.11 — colar QR, legibilidade e janela de renomeação
+
+- Corrige a leitura de QR com fundo transparente e mantém suporte a bitmaps com alpha não utilizado.
+- Importa PNG, DIB, DIBV5 e bitmap da área de transferência em memória, com tentativas entre os formatos disponíveis.
+- Explica na própria janela quando a imagem está ilegível, contém vários QRs ou não representa uma conta TOTP.
+- Aumenta as fontes dos detalhes, ações e avisos das contas.
+- A janela **Renomear conta** passa a usar o tema escuro e respeitar a escala do monitor.
+- Testes isolados cobrem imagens, entradas inválidas, confirmação e cancelamento dos diálogos.
+
 ## 0.1.10 — confirmação de atualização com o tema do módulo
 
 - A confirmação usa o tema escuro, a tipografia e os botões do Autenticador.
