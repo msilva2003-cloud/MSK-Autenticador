@@ -317,7 +317,7 @@ void import_qr(State& state) {
         } catch (const std::exception&) {
             MessageBoxW(state.window,
                 L"Não foi possível ler a câmera. Verifique a conexão e a permissão de câmera no Windows.",
-                L"MSK Autenticador", MB_OK | MB_ICONERROR);
+                L"MSK Authenticator", MB_OK | MB_ICONERROR);
         }
         return;
     }
@@ -604,9 +604,12 @@ void paint_compact(Graphics& graphics, State& state, float width, float height) 
         Bitmap icon(state.icon);
         graphics.DrawImage(&icon, RectF(margin, scale(state, 12), scale(state, 24), scale(state, 24)));
     }
-    label(graphics, state, L"Autenticador",
-          RectF(scale(state, 44), scale(state, 10), width - scale(state, 120), scale(state, 30)),
-          13, rgb(224, 239, 242), true);
+    label(graphics, state, L"MSK",
+          RectF(scale(state, 44), scale(state, 8), width - scale(state, 120), scale(state, 16)),
+          12, rgb(224, 239, 242), true);
+    label(graphics, state, L"Authenticator",
+          RectF(scale(state, 44), scale(state, 24), width - scale(state, 120), scale(state, 18)),
+          12, rgb(224, 239, 242), true);
     draw_about_tab(graphics, state, width);
     draw_dock_toggle(graphics, state, width);
     if (state.about_page) {
@@ -675,7 +678,7 @@ void paint(HWND window, State& state, HDC hdc) {
         Bitmap icon_image(state.icon);
         graphics.DrawImage(&icon_image, brand);
     }
-    label(graphics, state, L"MSK  AUTENTICADOR",
+    label(graphics, state, L"MSK Authenticator",
           RectF(scale(state, 69), scale(state, 13), scale(state, 218), scale(state, 30)),
           13, rgb(224, 239, 242), true);
     draw_about_tab(graphics, state, w);
@@ -689,7 +692,7 @@ void paint(HWND window, State& state, HDC hdc) {
               RectF(panel.X + scale(state, 20), panel.Y + scale(state, 17),
                     panel.Width - scale(state, 40), scale(state, 30)),
               18, rgb(242, 250, 249), true);
-        label(graphics, state, L"MSK Autenticador  ·  versão " + std::wstring(update::current_version),
+        label(graphics, state, L"MSK Authenticator  ·  versão " + std::wstring(update::current_version),
               RectF(panel.X + scale(state, 20), panel.Y + scale(state, 55),
                     panel.Width - scale(state, 40), scale(state, 24)),
               11, rgb(159, 191, 199));
@@ -1197,7 +1200,7 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
         }
     } catch (const std::exception&) {
         MessageBoxW(window, L"Não foi possível concluir a operação. Verifique o QR ou o cofre protegido.",
-                    L"MSK Autenticador", MB_OK | MB_ICONERROR);
+                    L"MSK Authenticator", MB_OK | MB_ICONERROR);
         return message == WM_CREATE ? -1 : 0;
     }
     return DefWindowProcW(window, message, wparam, lparam);
@@ -1221,7 +1224,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
             return 0;
         }
     } catch (...) {
-        MessageBoxW(nullptr, L"Não foi possível abrir a tela de senha.", L"MSK Autenticador",
+        MessageBoxW(nullptr, L"Não foi possível abrir a tela de senha.", L"MSK Authenticator",
                     MB_OK | MB_ICONERROR);
         GdiplusShutdown(gdiplus_token);
         CoUninitialize();
@@ -1243,7 +1246,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
     const int work_width = work.right - work.left;
     const int work_height = work.bottom - work.top;
-    HWND window = CreateWindowExW(0, window_class, L"MSK Autenticador",
+    HWND window = CreateWindowExW(0, window_class, L"MSK Authenticator",
                                   WS_OVERLAPPEDWINDOW,
                                   work.left + (work_width - 240) / 2,
                                   work.top + (work_height - 680) / 2,

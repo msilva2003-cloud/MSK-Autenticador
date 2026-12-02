@@ -57,7 +57,7 @@ void paint(HWND window, const Confirmation& state, HDC dc) {
         Bitmap icon(state.icon);
         graphics.DrawImage(&icon, RectF(28 * d, 15 * d, 28 * d, 28 * d));
     }
-    text(graphics, L"MSK  AUTENTICADOR", RectF(66 * d, 14 * d, 300 * d, 30 * d),
+    text(graphics, L"MSK Authenticator", RectF(66 * d, 14 * d, 300 * d, 30 * d),
          13 * d, rgb(224, 239, 242), true);
     Pen rule(rgb(37, 54, 71));
     graphics.DrawLine(&rule, 28 * d, 56 * d, 452 * d, 56 * d);
@@ -280,7 +280,7 @@ bool confirm_update(HWND owner, const std::wstring& version) {
     Confirmation state;
     state.owner = owner;
     state.version = version;
-    return run_dialog(state, L"Atualizar MSK Autenticador");
+    return run_dialog(state, L"Atualizar MSK Authenticator");
 }
 
 bool prompt_account_name(HWND owner, std::wstring& name) {

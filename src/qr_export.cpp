@@ -12,6 +12,56 @@ namespace qr_export {
 namespace {
 
 constexpr wchar_t dialog_class[] = L"MSKAuthenticatorQRExport";
+constexpr UINT copy_qr_command = 101;
+
+// CF_DIB contains only the QR image, at an integer scale with its quiet zone.
+HGLOBAL qr_dib(const ZXing::Image& matrix) {
+    if (!matrix.data() || matrix.width() <= 0 || matrix.height() <= 0 ||
+        matrix.width() > 2048 || matrix.height() > 2048)
+        throw std::runtime_error("QR indisponivel");
+    const int unit = std::max(4, (512 + matrix.width() - 1) / matrix.width());
+    const int width = matrix.width() * unit, height = matrix.height() * unit;
+    const auto pixels_size = static_cast<std::size_t>(width) * height * 4;
+    HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, sizeof(BITMAPINFOHEADER) + pixels_size);
+    if (!memory) throw std::runtime_error("Imagem indisponivel");
+    auto* header = static_cast<BITMAPINFOHEADER*>(GlobalLock(memory));
+    if (!header) { GlobalFree(memory); throw std::runtime_error("Imagem indisponivel"); }
+    header->biSize = sizeof(BITMAPINFOHEADER);
+    header->biWidth = width;
+    header->biHeight = height;
+    header->biPlanes = 1;
+    header->biBitCount = 32;
+    header->biCompression = BI_RGB;
+    header->biSizeImage = static_cast<DWORD>(pixels_size);
+    auto* pixels = reinterpret_cast<std::uint8_t*>(header + 1);
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x) {
+            auto* pixel = pixels + (static_cast<std::size_t>(height - 1 - y) * width + x) * 4;
+            const auto gray = *matrix.data(x / unit, y / unit);
+            pixel[0] = pixel[1] = pixel[2] = gray;
+            pixel[3] = 255;
+        }
+    GlobalUnlock(memory);
+    return memory;
+}
+
+bool copy_qr(HWND window, const ZXing::Image& matrix) {
+    HGLOBAL memory = nullptr;
+    try { memory = qr_dib(matrix); } catch (...) { return false; }
+    bool copied = false;
+    if (OpenClipboard(window)) {
+        copied = EmptyClipboard() && SetClipboardData(CF_DIB, memory);
+        CloseClipboard();
+    }
+    if (!copied) {
+        if (auto* bytes = GlobalLock(memory)) {
+            SecureZeroMemory(bytes, GlobalSize(memory));
+            GlobalUnlock(memory);
+        }
+        GlobalFree(memory);
+    }
+    return copied; // Windows owns the image after a successful SetClipboardData.
+}
 
 std::string utf8(const std::wstring& text) {
     if (text.empty()) return {};
@@ -73,7 +123,25 @@ std::string uri(const auth::Account& account) {
 struct Dialog {
     ZXing::Image matrix;
     std::wstring title;
+    std::wstring copy_status;
 };
+
+RECT qr_bounds(HWND window, const Dialog& state) {
+    RECT whole{};
+    GetClientRect(window, &whole);
+    const int size = std::min(whole.right - 42, whole.bottom - 140);
+    const int unit = std::max(1, size / state.matrix.width());
+    const int actual = unit * state.matrix.width();
+    const int left = (whole.right - actual) / 2;
+    return RECT{left, 68, left + actual, 68 + unit * state.matrix.height()};
+}
+
+void copy_image(HWND window, Dialog& state) {
+    state.copy_status = copy_qr(window, state.matrix)
+        ? L"QR Code copiado. Cole como imagem no aplicativo desejado."
+        : L"Não foi possível copiar. Tente novamente.";
+    InvalidateRect(window, nullptr, FALSE);
+}
 
 LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
     auto* state = reinterpret_cast<Dialog*>(GetWindowLongPtrW(window, GWLP_USERDATA));
@@ -93,11 +161,10 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam, LPARAM lpar
         DrawTextW(dc, L"Leia com o Google Authenticator", -1, &heading,
                   DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         if (state && state->matrix.width() > 0) {
-            const int size = std::min(whole.right - 42, whole.bottom - 140);
-            const int unit = std::max(1, size / state->matrix.width());
-            const int actual = unit * state->matrix.width();
-            const int left = (whole.right - actual) / 2;
-            const int top = 68;
+            const auto bounds = qr_bounds(window, *state);
+            const int unit = (bounds.right - bounds.left) / state->matrix.width();
+            const int left = bounds.left;
+            const int top = bounds.top;
             for (int y = 0; y < state->matrix.height(); ++y) {
                 for (int x = 0; x < state->matrix.width(); ++x) {
                     if (*state->matrix.data(x, y) > 127) continue;
@@ -108,13 +175,40 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam, LPARAM lpar
             }
         }
         RECT caption{20, whole.bottom - 64, whole.right - 20, whole.bottom - 24};
-        DrawTextW(dc, L"Este QR contém a chave secreta. Feche após importar.", -1, &caption,
+        const auto* caption_text = state && !state->copy_status.empty() ? state->copy_status.c_str()
+            : L"Botão direito no QR → Copiar QR Code.\nEste QR contém a chave secreta. Feche após importar.";
+        DrawTextW(dc, caption_text, -1, &caption,
                   DT_CENTER | DT_VCENTER | DT_WORDBREAK);
         EndPaint(window, &ps);
         return 0;
     }
+    case WM_CONTEXTMENU:
+        if (state) {
+            POINT point{static_cast<short>(LOWORD(lparam)), static_cast<short>(HIWORD(lparam))};
+            const auto bounds = qr_bounds(window, *state);
+            if (point.x == -1 && point.y == -1) {
+                point = POINT{(bounds.left + bounds.right) / 2, (bounds.top + bounds.bottom) / 2};
+                ClientToScreen(window, &point);
+            } else {
+                POINT client = point;
+                ScreenToClient(window, &client);
+                if (!PtInRect(&bounds, client)) return 0;
+            }
+            HMENU menu = CreatePopupMenu();
+            if (!menu) return 0;
+            AppendMenuW(menu, MF_STRING, copy_qr_command, L"Copiar QR Code");
+            const auto selected = TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
+                point.x, point.y, window, nullptr);
+            DestroyMenu(menu);
+            if (selected == copy_qr_command) copy_image(window, *state);
+        }
+        return 0;
     case WM_KEYDOWN:
         if (wparam == VK_ESCAPE) { DestroyWindow(window); return 0; }
+        if (state && wparam == L'C' && (GetKeyState(VK_CONTROL) & 0x8000)) {
+            copy_image(window, *state);
+            return 0;
+        }
         break;
     case WM_CLOSE:
         DestroyWindow(window);

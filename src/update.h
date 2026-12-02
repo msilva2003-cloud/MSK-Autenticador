@@ -6,7 +6,7 @@
 
 namespace update {
 
-inline constexpr wchar_t current_version[] = L"0.1.13";
+inline constexpr wchar_t current_version[] = L"0.1.14";
 
 struct Result {
     std::mutex mutex;

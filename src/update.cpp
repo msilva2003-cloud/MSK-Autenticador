@@ -59,7 +59,7 @@ std::vector<std::uint8_t> fetch(const std::wstring& url, std::size_t limit) {
         throw std::runtime_error("Endereco de atualizacao invalido");
     const std::wstring host(parts.lpszHostName, parts.dwHostNameLength);
     const std::wstring path(parts.lpszUrlPath, parts.dwUrlPathLength);
-    InternetHandle session{WinHttpOpen(L"MSKAuthenticator/0.1.13", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+    InternetHandle session{WinHttpOpen(L"MSKAuthenticator/0.1.14", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
                                       WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0)};
     if (!session) throw std::runtime_error("Rede indisponivel");
     WinHttpSetTimeouts(session, 5000, 5000, 10000, 15000);
@@ -199,8 +199,14 @@ std::wstring save_installer(const std::wstring& version,
 
 bool installed_copy() {
     try {
-        auto expected = local_app_data() + L"\\Programs\\MSK Autenticador\\MSKAuthenticator.exe";
-        return _wcsicmp(executable_path().c_str(), expected.c_str()) == 0;
+        const auto programs = local_app_data() + L"\\Programs\\";
+        const auto path = executable_path();
+        // Accept both installation names so existing installs keep receiving updates.
+        for (const auto* name : {L"MSK Authenticator", L"MSK Autenticador"}) {
+            const auto expected = programs + name + L"\\MSKAuthenticator.exe";
+            if (_wcsicmp(path.c_str(), expected.c_str()) == 0) return true;
+        }
+        return false;
     } catch (...) { return false; }
 }
 

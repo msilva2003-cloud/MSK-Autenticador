@@ -1,5 +1,11 @@
 # Histórico de versões
 
+## 0.1.14 — copiar QR Code individual
+
+- Na janela de exportação, o botão direito sobre o QR oferece **Copiar QR Code**. **Ctrl+C** também copia a imagem.
+- A cópia contém somente o QR individual, com margem branca e escala inteira para preservar a leitura. A janela confirma a cópia ou informa se a área de transferência está ocupada.
+- Nome do produto padronizado como **MSK Authenticator**, preservando o cofre e a atualização das instalações anteriores.
+
 ## 0.1.13 — fixação opcional
 
 - O padrão inicial passa a ser uma janela comum, sem reservar a lateral do monitor.

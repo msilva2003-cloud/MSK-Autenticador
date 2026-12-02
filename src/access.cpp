@@ -115,7 +115,7 @@ void save(const Credential& credential) {
     plain.insert(plain.end(), credential.salt.begin(), credential.salt.end());
     plain.insert(plain.end(), credential.verifier.begin(), credential.verifier.end());
     DATA_BLOB input{static_cast<DWORD>(plain.size()), plain.data()}, encrypted{};
-    if (!CryptProtectData(&input, L"MSK Autenticador password", nullptr, nullptr, nullptr,
+    if (!CryptProtectData(&input, L"MSK Authenticator password", nullptr, nullptr, nullptr,
                           CRYPTPROTECT_UI_FORBIDDEN, &encrypted)) {
         SecureZeroMemory(plain.data(), plain.size());
         throw std::runtime_error("Nao foi possivel proteger a credencial");
@@ -225,7 +225,7 @@ void paint_dialog(HWND window, const DialogState& state, HDC dc) {
         Bitmap icon(state.icon);
         graphics.DrawImage(&icon, RectF(28 * d, 15 * d, 28 * d, 28 * d));
     }
-    draw_text(graphics, L"MSK  AUTENTICADOR", RectF(66 * d, 14 * d, 260 * d, 30 * d),
+    draw_text(graphics, L"MSK Authenticator", RectF(66 * d, 14 * d, 260 * d, 30 * d),
               13 * d, rgb(224, 239, 242), true);
     Pen rule(rgb(37, 54, 71));
     graphics.DrawLine(&rule, 28 * d, 56 * d, width - 28 * d, 56 * d);
@@ -442,7 +442,7 @@ bool authenticate() {
     DialogState state;
     state.setup = setup;
     HWND dialog = CreateWindowExW(WS_EX_DLGMODALFRAME | WS_EX_TOPMOST, dialog_class,
-        setup ? L"Criar senha — MSK Autenticador" : L"Desbloquear — MSK Autenticador",
+        setup ? L"Criar senha — MSK Authenticator" : L"Desbloquear — MSK Authenticator",
         WS_POPUP | WS_CAPTION | WS_SYSMENU, CW_USEDEFAULT, CW_USEDEFAULT, 496, setup ? 460 : 375,
         nullptr, nullptr, klass.hInstance, &state);
     if (!dialog) {
